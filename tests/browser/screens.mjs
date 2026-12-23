@@ -21,6 +21,7 @@ async function shoot(label, ctxOpts) {
   }
   await page.goto(`${SITE}/#ask`, { waitUntil: "networkidle" });
   await page.waitForSelector("#ns-input", { timeout: 60_000 });
+  await page.waitForTimeout(1500); // page animation and example chips
   await page.screenshot({ path: `out/screen-${label}-ask-empty.png` });
   await page.fill("#ns-input", "Was the Graco Quattro Tour stroller recalled?");
   await page.click("#ns-send");

@@ -1,15 +1,13 @@
-#!/bin/bash
-# deploy.sh — builds in Cloud Build and deploys Pocket Web to Cloud Run (service pocket-web).
-# The Gemini key is read at startup from Secret Manager (GEMINI_API_KEY); it is never baked into the image.
+#!/usr/bin/env bash
+# deploy.sh — send the committed code to the server and release it. Used by `npm run ship`.
+# The server is the SSH host named in POCKET_SSH_HOST (default "pulse"). It sends the committed
+# tree (git archive HEAD) over SSH; release.sh on the server unpacks, installs, switches and health-checks.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-PROJECT=x300-506418
-REGION=us-central1
-SERVICE=pocket-web
-gcloud run deploy "$SERVICE" \
-  --project "$PROJECT" --region "$REGION" --source . \
-  --allow-unauthenticated \
-  --set-env-vars "GCP_PROJECT_ID=$PROJECT,POCKET_HOURLY_PER_VISITOR=150,POCKET_VERTEX_PROJECT=$PROJECT" \
-  --memory 512Mi --cpu 1 --min-instances 0 --max-instances 1 --no-cpu-throttling \
-  --quiet
-gcloud run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" --format "value(status.url)"
+SERVER="${POCKET_SSH_HOST:-pulse}"
+SHA=$(git rev-parse --short HEAD)
+echo "Shipping $SHA to $SERVER ..."
+git archive HEAD | ssh "$SERVER" /opt/pocket-web/release.sh "$SHA"
+echo "Checking the public site ..."
+curl -fs --max-time 10 https://pocketweb.pulsegateway.dev/health | head -c 400 || echo "(public health check didn't answer yet; DNS/Caddy may still be warming up)"
+echo

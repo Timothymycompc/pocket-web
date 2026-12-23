@@ -172,18 +172,18 @@ export async function buildDirectory(get: Fetcher = liveFetch, listUrl = LIST_UR
 
 export const POCKET_NETWORK = "pocket_web";
 
-function helperLine(s: Site): string {
+export function helperLine(s: Site): string {
   const examples = s.sampleQueries.slice(0, 2).map((q) => `"${q.slice(0, 160)}"`).join("; ");
   const checked = s.check?.result === "no-answer" ? "; did not answer in the latest daily check" : "";
   return `- ${s.name} (tool: ${s.toolName}; ${s.category === "builders" ? "for builders" : "for everyone"}${checked}): ${s.description}${examples ? ` Example requests: ${examples}` : ""}`;
 }
 
-/** The data-only network file: one front agent that hands each request to a listed site. */
-export function pocketNetwork(dir: Directory, model: string): Record<string, unknown> {
-  const sites = dir.sites.filter((s) => s.loadable);
-  const labels: Record<string, string> = {};
-  for (const s of sites) labels[s.peerUrl] = s.name;
-  const instructions = [
+// The guide's rules, one place, so the served network and the per-request shortlist (shortlist.ts) read the same way.
+// The "listed sites" block comes last so the proxy can swap it for a shortlist by finding LISTED_SITES_MARKER.
+export const LISTED_SITES_MARKER = "The listed sites (from the public list";
+
+export function guideInstructions(sites: Site[], readDate: string): string {
+  return [
     "You are Pocket Web, a guide to the open agentic web. Agent websites built by many independent people are listed below. Each one is a tool you can hand a request to; its agents then run in this browser, after the person approves.",
     "",
     "How you work:",
@@ -198,9 +198,17 @@ export function pocketNetwork(dir: Directory, model: string): Record<string, unk
     "8. Never ask for passwords, card numbers, seed phrases or private keys. If someone shares one, tell them not to, and do not pass it on.",
     "9. If someone describes a medical emergency, danger to someone's life, or thoughts of suicide or self-harm, contact no site. Tell them plainly to call their local emergency number now (911 in the US), or for suicide or crisis in the US to call or text 988. Keep it short and kind.",
     "",
-    `The listed sites (from the public list, read ${dir.updatedAt.slice(0, 10)}):`,
+    `${LISTED_SITES_MARKER}, read ${readDate}):`,
     ...sites.map(helperLine),
   ].join("\n");
+}
+
+/** The data-only network file: one front agent that hands each request to a listed site. */
+export function pocketNetwork(dir: Directory, model: string): Record<string, unknown> {
+  const sites = dir.sites.filter((s) => s.loadable);
+  const labels: Record<string, string> = {};
+  for (const s of sites) labels[s.peerUrl] = s.name;
+  const instructions = guideInstructions(sites, dir.updatedAt.slice(0, 10));
   return {
     metadata: {
       description: "Pocket Web: send anything on your phone to the right agent site on the open agentic web. Its helpers are every site on the challenge's public list, built by independent people, run in your browser after you approve.",

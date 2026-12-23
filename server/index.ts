@@ -170,7 +170,7 @@ export function createApp(store: DirectoryStore, getKey: () => string | undefine
   // is not kept here; the person is told to open the app once and share again.
   app.post("/share", (_req, res) => { res.redirect(303, "/?photo=missed#ask"); });
 
-  app.use(llmRoutes(getKey));
+  app.use(llmRoutes(getKey, fetch, undefined, undefined, () => store.get()));
 
   app.use(express.static(WEB, {
     extensions: ["html"],

@@ -17,6 +17,8 @@ import express from "express";
 import { createHash, randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
 import { ModelQueue } from "./queue.js";
+import { narrowRequest } from "./shortlist.js";
+import type { Directory } from "./directory.js";
 
 export const GEMINI_OPENAI = "https://generativelanguage.googleapis.com/v1beta/openai";
 
@@ -54,6 +56,9 @@ export const DEFAULT_MODEL = process.env.POCKET_MODEL || "gemini-flash-lite-late
 
 const DAILY_CAP = Number(process.env.POCKET_DAILY_CAP || 1200); // whole site, default route only
 const HOURLY_PER_VISITOR = Number(process.env.POCKET_HOURLY_PER_VISITOR || 60);
+// How many sites to offer the model per turn (the shortlist). The list has 250+ loadable sites; a
+// smaller, matched set routes better and keeps each call small. Override with POCKET_SHORTLIST.
+export const SHORTLIST_LIMIT = Number(process.env.POCKET_SHORTLIST || 12);
 const MAX_OUTPUT_TOKENS = 2048;
 const MAX_BODY = "1mb"; // a shared photo, shrunk to 1024 px in the browser, fits
 export let RETRY_WAITS_MS = [2000, 5000, 10000];
@@ -132,15 +137,27 @@ export function cleanBody(body: any, forceModel?: string): Record<string, unknow
   return out;
 }
 
-export function llmRoutes(getKey: () => string | undefined, fetchImpl: typeof fetch = fetch, queue = new ModelQueue(), backup: Backup | null = vertexBackup()): Router {
+export function llmRoutes(getKey: () => string | undefined, fetchImpl: typeof fetch = fetch, queue = new ModelQueue(), backup: Backup | null = vertexBackup(), getDirectory: () => Directory | null = () => null): Router {
   const r = express.Router();
   r.use(express.json({ limit: MAX_BODY }));
+
+  // Narrow a request to the sites that fit what the person asked (shortlist.ts), when the list is
+  // bigger than the shortlist: fewer tools and a shorter site list make routing sharper and calls smaller.
+  const narrow = (body: Record<string, unknown>) => {
+    const dir = getDirectory();
+    if (!dir || !Array.isArray(body.tools) || (body.tools as unknown[]).length <= SHORTLIST_LIMIT) return;
+    const n = narrowRequest(body.messages as any[], body.tools as any[], dir, SHORTLIST_LIMIT);
+    body.messages = n.messages;
+    body.tools = n.tools && (n.tools as unknown[]).length ? n.tools : undefined;
+    if (!body.tools) delete (body as any).tool_choice;
+  };
 
   r.post("/llm/v1/chat/completions", async (req: Request, res: Response) => {
     const key = getKey();
     if (!key && !backup) return refuse(res, 503, "The site's free model is not configured right now. Add your own key in AI model settings.");
     const body = cleanBody(req.body, DEFAULT_MODEL);
     if (!body) return refuse(res, 400, "Expected an OpenAI-style chat request with messages.");
+    narrow(body);
     const why = admit(req.ip || req.socket.remoteAddress || "unknown");
     if (why) return refuse(res, 429, why);
     // Wait in line for the shared free model (see queue.ts). The page shows the position.
@@ -222,6 +239,7 @@ export function llmRoutes(getKey: () => string | undefined, fetchImpl: typeof fe
     if (!/^Bearer \S{10,}$/.test(auth)) return refuse(res, 401, "Add your Gemini API key in AI model settings to use your own key.");
     const body = cleanBody(req.body);
     if (!body) return refuse(res, 400, "Expected an OpenAI-style chat request with messages.");
+    narrow(body);
     try {
       const upstream = await fetchImpl(`${GEMINI_OPENAI}/chat/completions`, {
         method: "POST",

@@ -1,0 +1,33 @@
+# Pocket Web (the open agentic web phone app). Code in /opt/pocket-web/current (a link the release
+# scripts/ship.sh puts there last). Secrets from /etc/pocket-web/secrets.env (GEMINI_API_KEY, copied
+# from the shared key vault at deploy time). Runs beside the two gateways on the same small box.
+[Unit]
+Description=Pocket Web (open agentic web phone app)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pocket
+Group=pocket
+WorkingDirectory=/opt/pocket-web/current
+Environment=NODE_ENV=production POCKET_START=1 HOST=127.0.0.1 PORT=8082
+Environment=HOME=/var/lib/pocket-web
+Environment=POCKET_SECRETS_FILE=/etc/pocket-web/secrets.env
+Environment=POCKET_PUBLIC_URL=https://pocketweb.pulsegateway.dev
+ExecStart=/usr/bin/node --import tsx server/index.ts
+Restart=always
+RestartSec=3
+# The box has 1 GB shared with both gateways and Postgres; keep this one small.
+MemoryMax=200M
+# Locked down: it can write only its own home folder.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/pocket-web
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

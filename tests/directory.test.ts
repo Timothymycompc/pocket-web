@@ -92,6 +92,19 @@ test("manifest: open peer policy, publisher-funded default router, BYOK route", 
   assert.equal(m.llm_router.byok_router, "https://pocket.example/byok/v1");
 });
 
+test("manifest declares the find_helpers grounded capability for the agent", () => {
+  const m: any = manifestFor("https://pocket.example", null);
+  assert.equal(m.actions.version, 1);
+  assert.equal(m.actions.module, "/actions/pocket-actions.js");
+  assert.ok(m.actions.agentTools.includes("find_helpers"));
+});
+
+test("the guide's instructions tell it to call website_find_helpers first", async () => {
+  const d = await buildDirectory(replay);
+  const n: any = pocketNetwork(d, "gemini-flash-lite-latest");
+  assert.match(n.tools[0].instructions, /website_find_helpers/);
+});
+
 test("server: share target hands shared text to the app; public files have CORS", async () => {
   const store = directoryStore(() => buildDirectory(replay));
   await store.refresh();
@@ -113,6 +126,12 @@ test("server: share target hands shared text to the app; public files have CORS"
     assert.equal(JSON.parse(dir.body).sites.length, 20);
     const health = await get("/health");
     assert.equal(JSON.parse(health.body).ok, true);
+    // the grounded capability's endpoint returns matching sites for a request
+    const found = await get("/api/find-helpers?q=was%20this%20stroller%20recalled&limit=5");
+    assert.equal(found.status, 200);
+    const fj = JSON.parse(found.body);
+    assert.ok(Array.isArray(fj.matches) && fj.matches.length >= 1 && fj.matches.length <= 5);
+    assert.ok(fj.matches[0].name && fj.matches[0].tool && fj.matches[0].description);
   } finally { server.close(); }
 });
 

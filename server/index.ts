@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { loadSecrets } from "./secrets.js";
 import { llmRoutes, DEFAULT_MODEL, quotaStatus } from "./llm.js";
 import { buildDirectory, pocketNetwork, attachChecks, POCKET_NETWORK, LIST_URL, liveFetch, type Directory } from "./directory.js";
+import { shortlistSites } from "./shortlist.js";
 import { readLatestCheck } from "./status.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -54,6 +55,10 @@ export function manifestFor(origin: string, dir: Directory | null): Record<strin
       provider: "Google Gemini (OpenAI-compatible)",
       mock: false,
     },
+    // Pocket Web's own grounded capability: a local, read-only "find helpers" site action the guide calls to
+    // search the directory before it hands off. Declared here so the runtime offers it to the agent as
+    // website_find_helpers (actions.agentTools), and backed by /actions/pocket-actions.js on this origin.
+    actions: { version: 1, module: "/actions/pocket-actions.js", agentTools: ["find_helpers"] },
     // Pocket Web hands requests to any https agent site; the runtime asks the visitor before each one.
     peer_policy: { mode: "open", deny_origins: [], note: "Pocket Web may contact any https agent site on the public list, after the visitor approves each one. Any agent site may also load Pocket Web's network." },
     allowed_peers: [],
@@ -128,6 +133,21 @@ export function createApp(store: DirectoryStore, getKey: () => string | undefine
   app.get("/health", (_req, res) => {
     const d = store.get();
     res.json({ ok: !!d, model_key: !!getKey(), backup_model: !!process.env.POCKET_VERTEX_PROJECT, ...quotaStatus(), directory_updated: d?.updatedAt || null, sites: d?.sites.length || 0 });
+  });
+
+  // Pocket Web's grounded capability, behind the find_helpers site action: search the directory for the
+  // listed sites that fit a request and return the best few, each with why it matched. Read-only, no model.
+  app.get("/api/find-helpers", (req, res) => {
+    res.setHeader("cache-control", "no-store");
+    const d = store.get();
+    if (!d) return res.status(503).json({ error: "The directory of agent sites isn't ready yet. Try again in a minute." });
+    const query = String(req.query.q || req.query.query || "").slice(0, 2000);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 8, 1), 20);
+    const matches = shortlistSites(d.sites, query, limit).map((s) => ({
+      name: s.name, tool: s.toolName, peer_url: s.peerUrl, category: s.category,
+      description: s.description, examples: s.sampleQueries.slice(0, 2),
+    }));
+    res.json({ query, count: matches.length, matches });
   });
 
   // Waits for the first directory read after a cold start, so the first visitor never gets an empty list.

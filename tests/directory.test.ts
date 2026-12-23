@@ -115,6 +115,13 @@ test("server: share target hands shared text to the app; public files have CORS"
       let body = ""; res.on("data", (c) => (body += c)); res.on("end", () => ok({ status: res.statusCode!, headers: res.headers, body }));
     });
   });
+  const post = (path: string, payload: unknown) => new Promise<{ status: number; headers: any; body: string }>((ok) => {
+    const data = JSON.stringify(payload);
+    const req = request.request({ host: "127.0.0.1", port, path, method: "POST", headers: { "content-type": "application/json", accept: "application/json", "content-length": Buffer.byteLength(data) } }, (res) => {
+      let body = ""; res.on("data", (c) => (body += c)); res.on("end", () => ok({ status: res.statusCode!, headers: res.headers, body }));
+    });
+    req.end(data);
+  });
   try {
     const share = await get("/share?title=Stroller&text=Was%20this%20recalled%3F");
     assert.equal(share.status, 303);
@@ -126,12 +133,13 @@ test("server: share target hands shared text to the app; public files have CORS"
     assert.equal(JSON.parse(dir.body).sites.length, 20);
     const health = await get("/health");
     assert.equal(JSON.parse(health.body).ok, true);
-    // the grounded capability's endpoint returns matching sites for a request
-    const found = await get("/api/find-helpers?q=was%20this%20stroller%20recalled&limit=5");
+    // the grounded capability's endpoint returns matching sites for a request (POST body, not the URL)
+    const found = await post("/api/find-helpers", { request: "was this stroller recalled", limit: 5 });
     assert.equal(found.status, 200);
     const fj = JSON.parse(found.body);
     assert.ok(Array.isArray(fj.matches) && fj.matches.length >= 1 && fj.matches.length <= 5);
     assert.ok(fj.matches[0].name && fj.matches[0].tool && fj.matches[0].description);
+    assert.equal(fj.query, undefined); // the request text is not echoed back
   } finally { server.close(); }
 });
 

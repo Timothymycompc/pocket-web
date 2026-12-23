@@ -24,8 +24,12 @@ export async function registerActions(actions) {
     },
     outputSchema: { type: "object" },
     async execute({ request, limit }) {
-      const url = `/api/find-helpers?q=${encodeURIComponent(String(request || ""))}` + (limit ? `&limit=${encodeURIComponent(limit)}` : "");
-      const r = await fetch(url, { headers: { accept: "application/json" } });
+      // POST the text in the body, never the URL, so a proxy or CDN can't log the person's words.
+      const r = await fetch("/api/find-helpers", {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({ request: String(request || ""), limit }),
+      });
       if (!r.ok) throw new Error(`find_helpers: the directory search answered HTTP ${r.status}`);
       return await r.json();
     },

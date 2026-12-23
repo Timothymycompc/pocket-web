@@ -137,17 +137,20 @@ export function createApp(store: DirectoryStore, getKey: () => string | undefine
 
   // Pocket Web's grounded capability, behind the find_helpers site action: search the directory for the
   // listed sites that fit a request and return the best few, each with why it matched. Read-only, no model.
-  app.get("/api/find-helpers", (req, res) => {
+  // The request text goes in a POST body, never the URL, so it can't land in a proxy's or CDN's access log.
+  app.post("/api/find-helpers", express.json({ limit: "16kb" }), (req, res) => {
     res.setHeader("cache-control", "no-store");
     const d = store.get();
     if (!d) return res.status(503).json({ error: "The directory of agent sites isn't ready yet. Try again in a minute." });
-    const query = String(req.query.q || req.query.query || "").slice(0, 2000);
-    const limit = Math.min(Math.max(Number(req.query.limit) || 8, 1), 20);
+    const query = String(req.body?.query || req.body?.request || "").slice(0, 2000);
+    const limit = Math.min(Math.max(Number(req.body?.limit) || 8, 1), 20);
+    // Names, descriptions and examples are written by third parties (anyone can list a site), so bound
+    // every field before it reaches the model. The guide is told these are untrusted data, not instructions.
     const matches = shortlistSites(d.sites, query, limit).map((s) => ({
-      name: s.name, tool: s.toolName, peer_url: s.peerUrl, category: s.category,
-      description: s.description, examples: s.sampleQueries.slice(0, 2),
+      name: s.name.slice(0, 80), tool: s.toolName, peer_url: s.peerUrl, category: s.category,
+      description: s.description.slice(0, 300), examples: s.sampleQueries.slice(0, 2).map((q) => q.slice(0, 160)),
     }));
-    res.json({ query, count: matches.length, matches });
+    res.json({ count: matches.length, matches });
   });
 
   // Waits for the first directory read after a cold start, so the first visitor never gets an empty list.

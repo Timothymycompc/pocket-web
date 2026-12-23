@@ -123,8 +123,11 @@ export function withThoughtSignatures(messages: any[]): any[] {
 }
 
 /** Keeps only fields an OpenAI-compatible chat call needs, so the proxy can't be used for anything else. */
+export const MAX_MESSAGES = 80; // a long chat is fine; thousands of messages is an amplification attempt
+
 export function cleanBody(body: any, forceModel?: string): Record<string, unknown> | null {
   if (!body || typeof body !== "object" || !Array.isArray(body.messages)) return null;
+  if (body.messages.length > MAX_MESSAGES) return null;
   const out: Record<string, unknown> = {
     model: forceModel || (typeof body.model === "string" ? body.model : DEFAULT_MODEL),
     messages: withThoughtSignatures(body.messages),
@@ -155,11 +158,16 @@ export function llmRoutes(getKey: () => string | undefined, fetchImpl: typeof fe
   r.post("/llm/v1/chat/completions", async (req: Request, res: Response) => {
     const key = getKey();
     if (!key && !backup) return refuse(res, 503, "The site's free model is not configured right now. Add your own key in AI model settings.");
+    // Honesty guard: the privacy page promises the shared model is a PAID tier that Google does not train on.
+    // A free-tier key does not meet that promise, so in production the publisher-funded route refuses until the
+    // operator confirms a paid/billing-enabled key (POCKET_PAID_KEY=1). Visitors can still use their own key (BYOK).
+    const paidOk = process.env.POCKET_PAID_KEY === "1" || process.env.NODE_ENV !== "production";
+    if (!paidOk && !backup) return refuse(res, 503, "The shared model is paused on this site. Add your own AI key in settings (the gear icon) to use Pocket Web.");
     const body = cleanBody(req.body, DEFAULT_MODEL);
     if (!body) return refuse(res, 400, "Expected an OpenAI-style chat request with messages.");
-    narrow(body);
     const why = admit(req.ip || req.socket.remoteAddress || "unknown");
     if (why) return refuse(res, 429, why);
+    narrow(body); // after admit, so a rate-limited caller never triggers shortlist work
     // Wait in line for the shared free model (see queue.ts). The page shows the position.
     const ticket = String(req.get("x-pocket-ticket") || "").slice(0, 64);
     try { await queue.acquire(ticket); } catch (e) { return refuse(res, 429, (e as Error).message); }

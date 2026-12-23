@@ -42,7 +42,13 @@ export function shortlistSites(sites: Site[], text: string, limit = 12, keepTool
   const matched = scored.filter((x) => x.score > 0).slice(0, limit).map((x) => x.s);
   const chosen = new Map<string, Site>();
   for (const s of matched) chosen.set(s.toolName, s);
-  for (const s of loadable) if (keepToolNames.has(s.toolName)) chosen.set(s.toolName, s); // continuity
+  // Continuity: keep sites used earlier in the chat, but never let a crafted history grow the set without
+  // bound. The whole shortlist is capped at a hard ceiling so one request can't be amplified into a huge prompt.
+  const CEILING = Math.max(limit * 2, limit + 8);
+  for (const s of loadable) {
+    if (chosen.size >= CEILING) break;
+    if (keepToolNames.has(s.toolName)) chosen.set(s.toolName, s);
+  }
   if (!chosen.size) {
     for (const s of loadable.filter((x) => x.category === "everyday").sort((a, b) => a.listedOrder - b.listedOrder).slice(0, limit)) chosen.set(s.toolName, s);
   }
@@ -89,13 +95,18 @@ export function narrowRequest(messages: any[], tools: any[] | undefined, dir: Di
     ? tools.filter((t) => { const n = t?.function?.name; return !allToolNames.has(n) || allowed.has(n); })
     : tools;
 
-  // Rewrite the system message's site list to the shortlist, keeping the header line (and its date) intact.
+  // Rewrite only the FIRST message that carries the site list (the guide's system prompt), keeping its
+  // header line and date. Building the block once and touching one message stops a crafted request with
+  // many marker-bearing messages from being amplified into a huge payload.
+  const block = chosen.map(helperLine).join("\n");
+  let done = false;
   const newMessages = messages.map((m) => {
-    if (typeof m?.content !== "string" || !m.content.includes(LISTED_SITES_MARKER)) return m;
+    if (done || typeof m?.content !== "string" || !m.content.includes(LISTED_SITES_MARKER)) return m;
+    done = true;
     const markerAt = m.content.indexOf(LISTED_SITES_MARKER);
     const lineEnd = m.content.indexOf("\n", markerAt);
     const head = lineEnd === -1 ? m.content : m.content.slice(0, lineEnd);
-    return { ...m, content: `${head}\n${chosen.map(helperLine).join("\n")}` };
+    return { ...m, content: `${head}\n${block}` };
   });
   return { messages: newMessages, tools: newTools };
 }

@@ -107,7 +107,10 @@ export function directoryStore(build: () => Promise<Directory> = () => buildDire
 export function createApp(store: DirectoryStore, getKey: () => string | undefined = () => process.env.GEMINI_API_KEY): express.Express {
   const app = express();
   app.disable("x-powered-by");
-  app.set("trust proxy", true);
+  // Only Caddy (on loopback) sits in front of us, so trust just the loopback hop for the client IP.
+  // Trusting every proxy would let anyone who can reach the port directly spoof X-Forwarded-For and
+  // slip the per-visitor rate limit.
+  app.set("trust proxy", "loopback");
 
   app.use((req, res, next) => {
     res.setHeader("x-content-type-options", "nosniff");
@@ -189,12 +192,13 @@ export function createApp(store: DirectoryStore, getKey: () => string | undefine
 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 if (isMain || process.env.POCKET_START === "1") {
-  await loadSecrets(["GEMINI_API_KEY"]);
+  await loadSecrets(["GEMINI_API_KEY", "POCKET_PAID_KEY"]);
   const store = directoryStore();
   store.refresh();
   setInterval(() => store.refresh(), REFRESH_MS).unref();
   // The daily check finishes at its own time; pick up its results within 10 minutes.
   setInterval(async () => { const d = store.get(); if (d) attachChecks(d.sites, await readLatestCheck()); }, 600_000).unref();
   const port = Number(process.env.PORT || 8080);
-  createApp(store).listen(port, () => console.log(`Pocket Web on :${port}`));
+  const host = process.env.HOST || "127.0.0.1"; // behind Caddy; never bind the public interface directly
+  createApp(store).listen(port, host, () => console.log(`Pocket Web on ${host}:${port}`));
 }
